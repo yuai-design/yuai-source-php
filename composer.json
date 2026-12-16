@@ -1,0 +1,16 @@
+{
+  "name": "yuai-design/yuai-source-php",
+  "description": "PHP source host SDK for Yuai via PHP FFI against libyuai",
+  "type": "library",
+  "license": "MIT",
+  "require": {
+    "php": ">=8.2",
+    "ext-ffi": "*",
+    "ext-json": "*"
+  },
+  "autoload": {
+    "psr-4": {
+      "Yuai\\": "src/"
+    }
+  }
+}
