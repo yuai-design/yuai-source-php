@@ -268,6 +268,102 @@ final class Host
         return $res;
     }
 
+    /** @return array<string, mixed> */
+    public function handoff(
+        string $secret,
+        string $bundleUrl,
+        string $bridgeUrl,
+        string $mode = 'hydrate'
+    ): array {
+        $snap = $this->snapshot();
+        $signed = Yuai::signSnapshot($snap, $secret);
+        return [
+            'version' => 1,
+            'bundle_url' => $bundleUrl,
+            'snapshot' => base64_encode($signed),
+            'bridge_url' => $bridgeUrl,
+            'mode' => $mode !== '' ? $mode : 'hydrate',
+        ];
+    }
+
+    /**
+     * @param array<mixed> $requestsOrEnvelope
+     * @return array{responses: array<int, array<string, mixed>>}
+     */
+    public function handleBridgeBatch(array $requestsOrEnvelope): array
+    {
+        $requests = array_key_exists('requests', $requestsOrEnvelope) && is_array($requestsOrEnvelope['requests'])
+            ? $requestsOrEnvelope['requests']
+            : $requestsOrEnvelope;
+
+        $responses = [];
+        foreach ($requests as $req) {
+            if (!is_array($req)) {
+                continue;
+            }
+            $op = (string) ($req['op'] ?? '');
+            if ($op === 'subscribe' || $op === 'refresh') {
+                $sourceName = (string) ($req['source'] ?? '');
+                $queryName = (string) ($req['query'] ?? '');
+                $demandId = (string) ($req['demand_id'] ?? '');
+                $kind = (string) ($req['kind'] ?? '');
+                $args = is_array($req['args'] ?? null) ? $req['args'] : [];
+                $src = $this->sources[$sourceName] ?? null;
+                $fn = null;
+                if ($src !== null) {
+                    $fn = $kind === 'stream'
+                        ? ($src->streams[$queryName] ?? $src->queries[$queryName] ?? null)
+                        : ($src->queries[$queryName] ?? $src->streams[$queryName] ?? null);
+                }
+                if ($fn !== null) {
+                    try {
+                        $val = $fn($args);
+                        $ok = true;
+                    } catch (\Throwable $e) {
+                        $val = $e->getMessage();
+                        $ok = false;
+                    }
+                } else {
+                    $val = "Unbound query {$sourceName}.{$queryName}";
+                    $ok = false;
+                }
+                $responses[] = [
+                    'type' => 'data_result',
+                    'demand_id' => $demandId,
+                    'ok' => $ok,
+                    'value' => $val,
+                ];
+            } elseif ($op === 'command') {
+                $sourceName = (string) ($req['source'] ?? '');
+                $commandName = (string) ($req['command'] ?? '');
+                $commandId = (int) ($req['command_id'] ?? 0);
+                $args = is_array($req['args'] ?? null) ? $req['args'] : [];
+                $src = $this->sources[$sourceName] ?? null;
+                $fn = $src?->commands[$commandName] ?? null;
+                if ($fn !== null) {
+                    try {
+                        $val = $fn($args);
+                        $ok = true;
+                    } catch (\Throwable $e) {
+                        $val = $e->getMessage();
+                        $ok = false;
+                    }
+                } else {
+                    $val = "Unbound command {$sourceName}.{$commandName}";
+                    $ok = false;
+                }
+                $responses[] = [
+                    'type' => 'command_result',
+                    'command_id' => $commandId,
+                    'ok' => $ok,
+                    'value' => $val,
+                ];
+            }
+        }
+
+        return ['responses' => $responses];
+    }
+
     private function dispatchRaw(string $json): string
     {
         $ffi = Yuai::ffi();

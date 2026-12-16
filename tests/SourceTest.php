@@ -104,5 +104,34 @@ if ($verified !== $snap) {
     exit(1);
 }
 
+$env = $host->handoff('secret-key', '/assets/app.ybc', '/_yuai/bridge');
+if (($env['version'] ?? null) !== 1 || ($env['mode'] ?? null) !== 'hydrate') {
+    fwrite(STDERR, "Invalid handoff envelope\n");
+    exit(1);
+}
+$decodedSigned = base64_decode((string) $env['snapshot'], true);
+if ($decodedSigned === false || Yuai::verifySnapshot($decodedSigned, 'secret-key') !== $snap) {
+    fwrite(STDERR, "Handoff snapshot verification failed\n");
+    exit(1);
+}
+
+$bridgeRes = $host->handleBridgeBatch([
+    'requests' => [
+        ['op' => 'subscribe', 'demand_id' => 'd-1', 'source' => 'Greeter', 'query' => 'greeting', 'args' => ['name' => 'Client']],
+        ['op' => 'command', 'command_id' => 7, 'source' => 'Greeter', 'command' => 'rename', 'args' => ['next' => 'Wire']],
+        ['op' => 'refresh', 'demand_id' => 'd-1', 'source' => 'Greeter', 'query' => 'greeting', 'args' => ['name' => 'Client']],
+        ['op' => 'unsubscribe', 'demand_id' => 'd-1'],
+    ],
+]);
+$expected = [
+    ['type' => 'data_result', 'demand_id' => 'd-1', 'ok' => true, 'value' => 'Hi Elephpant Client'],
+    ['type' => 'command_result', 'command_id' => 7, 'ok' => true, 'value' => 'Hi Wire'],
+    ['type' => 'data_result', 'demand_id' => 'd-1', 'ok' => true, 'value' => 'Hi Wire Client'],
+];
+if (($bridgeRes['responses'] ?? null) !== $expected) {
+    fwrite(STDERR, "Unexpected bridge responses: " . json_encode($bridgeRes) . "\n");
+    exit(1);
+}
+
 $host->close();
-echo "PASS: PHP source host + snapshot signing verified.\n";
+echo "PASS: PHP source host + snapshot signing + yuai-wire/v1 handoff & bridge verified.\n";
