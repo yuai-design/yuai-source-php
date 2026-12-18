@@ -41,6 +41,7 @@ function findTagId(array $nodes, string $tag): ?int
 }
 
 $src = <<<'YUAI'
+use generic.*
 source Greeter {
   query greeting(name: String) : String
   command rename(next: String) : Result(String, String) invalidates [greeting]
